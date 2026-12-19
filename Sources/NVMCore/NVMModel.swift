@@ -73,12 +73,16 @@ public final class NVMModel {
     public let layout: NVMLayout
     private let runner: NVMShellRunner
     private let distStore: DistIndexStore
+    public let zshrcURL: URL
 
     public init(layout: NVMLayout,
                 cacheDirectory: URL = FileManager.default
                     .urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-                    .appendingPathComponent("nvm-app", isDirectory: true)) {
+                    .appendingPathComponent("nvm-app", isDirectory: true),
+                zshrcURL: URL = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent(".zshrc")) {
         self.layout = layout
+        self.zshrcURL = zshrcURL
         self.runner = NVMShellRunner(layout: layout)
         self.distStore = DistIndexStore(directory: cacheDirectory)
         let defaults = UserDefaults.standard
@@ -322,72 +326,82 @@ public final class NVMModel {
     // MARK: - terminal auto-use hook (~/.zshrc chpwd)
 
     public private(set) var hookStatus: AutoUseHook.Status = .absent
+    public private(set) var hookAutoInstallPolicy: Bool?
     public private(set) var hookBusy: BusyAction = .idle
     /// Whether ~/.zshrc sources nvm.sh — the hook calls nvm functions, so
     /// without this it would error on every `cd`.
     public private(set) var hasNvmInZshrc = false
 
-    public var zshrcURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zshrc")
-    }
     private var zshrcBackupURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zshrc.bak-nvm-app")
+        zshrcURL.deletingLastPathComponent().appendingPathComponent(zshrcURL.lastPathComponent + ".bak-nvm-app")
     }
 
     public func refreshHookStatus() {
         let text = (try? String(contentsOf: zshrcURL, encoding: .utf8)) ?? ""
         hasNvmInZshrc = text.contains("nvm.sh")
         hookStatus = AutoUseHook.status(in: text)
+        hookAutoInstallPolicy = AutoUseHook.autoInstallPolicy(in: text)
     }
 
     public func installHook(autoInstall: Bool) {
-        hookBusy = .busy("Updating ~/.zshrc…")
-        let text = (try? String(contentsOf: zshrcURL, encoding: .utf8)) ?? ""
-        var base = text
-        switch AutoUseHook.status(in: base) {
-        case .installed:
-            hookBusy = .idle
-            refreshHookStatus()
-            return
-        case .foreign:
-            hookBusy = .failed("~/.zshrc already has its own chpwd hook — leaving it alone")
-            return
-        case .corrupted:
-            // Strip the orphan block first, then write a fresh one.
-            base = AutoUseHook.remove(from: base)
-        case .absent:
-            break
+        updateZshrc(allowCreate: true) { text in
+            guard AutoUseHook.status(in: text) == .absent else { return nil }
+            return AutoUseHook.install(into: text, autoInstall: autoInstall)
         }
-        backupZshrcOnce()
-        let updated = AutoUseHook.install(into: base, autoInstall: autoInstall)
-        try? updated.write(to: zshrcURL, atomically: true, encoding: .utf8)
-        hookBusy = .idle
-        refreshHookStatus()
     }
 
     public func removeHook() {
-        guard hookStatus == .installed || hookStatus == .corrupted else { return }
-        hookBusy = .busy("Updating ~/.zshrc…")
-        let text = (try? String(contentsOf: zshrcURL, encoding: .utf8)) ?? ""
-        backupZshrcOnce()
-        let updated = AutoUseHook.remove(from: text)
-        try? updated.write(to: zshrcURL, atomically: true, encoding: .utf8)
-        hookBusy = .idle
-        refreshHookStatus()
+        updateZshrc { text in
+            let updated = AutoUseHook.remove(from: text)
+            return updated == text ? nil : updated
+        }
     }
 
-    /// Re-write our block after the auto-install toggle changes.
+    /// The user explicitly chose Update Hook. Back up today's file even if an old backup exists.
+    public func upgradeLegacyHook() {
+        updateZshrc(freshBackup: true) { AutoUseHook.upgradeLegacy(in: $0) }
+    }
+
+    /// Rewrite only a recognized current block after the auto-install toggle changes.
     public func reinstallHook(autoInstall: Bool) {
-        guard hookStatus == .installed else { return }
-        removeHook()
-        installHook(autoInstall: autoInstall)
+        updateZshrc { AutoUseHook.changeAutoInstall(in: $0, to: autoInstall) }
     }
 
-    private func backupZshrcOnce() {
+    private func updateZshrc(
+        allowCreate: Bool = false,
+        freshBackup: Bool = false,
+        transform: (String) -> String?
+    ) {
+        hookBusy = .busy("Updating ~/.zshrc…")
+        defer { refreshHookStatus() }
         let fm = FileManager.default
-        guard !fm.fileExists(atPath: zshrcBackupURL.path),
-              fm.fileExists(atPath: zshrcURL.path) else { return }
-        try? fm.copyItem(at: zshrcURL, to: zshrcBackupURL)
+        // Write the target of an existing symlink rather than replacing the symlink.
+        let target = zshrcURL.resolvingSymlinksInPath()
+        do {
+            let exists = fm.fileExists(atPath: target.path)
+            let original: String
+            if !exists, allowCreate, (try? fm.destinationOfSymbolicLink(atPath: zshrcURL.path)) == nil {
+                original = ""
+            } else {
+                original = try String(contentsOf: target, encoding: .utf8)
+            }
+            guard let updated = transform(original) else {
+                hookBusy = .failed("No recognized hook change to apply. ~/.zshrc was left unchanged.")
+                return
+            }
+            if updated != original {
+                let backup = freshBackup
+                    ? zshrcBackupURL.appendingPathExtension(UUID().uuidString)
+                    : zshrcBackupURL
+                if exists, !fm.fileExists(atPath: backup.path) {
+                    try fm.copyItem(at: target, to: backup)
+                }
+                try updated.write(to: target, atomically: true, encoding: .utf8)
+            }
+            hookBusy = .idle
+        } catch {
+            hookBusy = .failed("Couldn't update ~/.zshrc: \(error.localizedDescription)")
+        }
     }
 
     public func distMeta(for version: NodeVersion) -> DistEntry? {

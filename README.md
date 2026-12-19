@@ -88,6 +88,15 @@ launch renders from cache instantly, refreshes in background when older than 24 
 and the table still works offline with cached data. Download requests gzip
 (~600 KB vs ~5 MB raw) and inflates via zlib.
 
+## Terminal auto-use
+
+The managed zsh hook requires nvm-sh 0.42.0 or later and does nothing with an
+older nvm. Upgrade nvm itself using your existing installation method. If
+Settings → Terminal auto-use shows a legacy hook, choose **Update Hook** to back
+up `~/.zshrc` and replace only the recognized block, retaining its auto-install
+setting. Edited or duplicate blocks must be reviewed manually. Open a new zsh
+window after updating. See the [upstream advisory](https://github.com/nvm-sh/nvm/security/advisories/GHSA-3jh4-6rc3-788f).
+
 ## Roadmap
 
 1. ~~`.nvmrc` awareness~~ — done: PinCard under the banner (choose folder, see the
