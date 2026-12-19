@@ -24,7 +24,7 @@ import Testing
         #expect(install.contains("nvm install"))
         #expect(!install.contains("is not installed — run"))
         #expect(notify.contains("is not installed — run"))
-        #expect(!notify.contains("\n      nvm install\n"))
+        #expect(!notify.contains("\n      nvm install "))
     }
 
     @Test func removeIsExactAndKeepsUserLines() {
@@ -83,5 +83,73 @@ import Testing
         // Our block itself contains nvm_find_nvmrc/add-zsh-hook — installed, not foreign.
         let installed = AutoUseHook.install(into: "", autoInstall: true)
         #expect(AutoUseHook.status(in: installed) == .installed)
+    }
+
+    @Test(arguments: [true, false])
+    func legacyUpgradePreservesSurroundingTextAndPolicy(autoInstall: Bool) throws {
+        let before = "# before\r\nexport EDITOR=vim\n"
+        let after = "# after\r\n"
+        let old = before + "\n" + legacyFixture(autoInstall: autoInstall) + after
+        #expect(AutoUseHook.status(in: old) == .legacy)
+        let updated = try #require(AutoUseHook.upgradeLegacy(in: old))
+        #expect(updated == before + "\n" + AutoUseHook.block(autoInstall: autoInstall) + after)
+        #expect(AutoUseHook.upgradeLegacy(in: updated) == nil)
+        #expect(AutoUseHook.remove(from: old) == before + after)
+        #expect(AutoUseHook.remove(from: updated) == before + after)
+
+        let orphan = old.replacingOccurrences(of: AutoUseHook.endMarker + "\n", with: "")
+        #expect(AutoUseHook.status(in: orphan) == .corrupted)
+        #expect(AutoUseHook.remove(from: orphan) == before + after)
+    }
+
+    @Test func modifiedAndDuplicateHooksAreLeftAlone() {
+        let legacy = legacyFixture(autoInstall: true)
+        let edited = legacy.replacingOccurrences(of: "      nvm install", with: "      nvm install --lts")
+        for text in [edited, legacy + "\n" + legacy] {
+            #expect(AutoUseHook.status(in: text) == .modified)
+            #expect(AutoUseHook.upgradeLegacy(in: text) == nil)
+            #expect(AutoUseHook.changeAutoInstall(in: text, to: false) == nil)
+            #expect(AutoUseHook.remove(from: text) == text)
+            #expect(AutoUseHook.install(into: text, autoInstall: false) == text)
+        }
+    }
+
+    @Test func toggleReplacesCurrentBlockInPlace() throws {
+        let before = "# before\n\n"
+        let after = "# after\n"
+        let input = before + AutoUseHook.block(autoInstall: true) + after
+        let output = try #require(AutoUseHook.changeAutoInstall(in: input, to: false))
+        #expect(output == before + AutoUseHook.block(autoInstall: false) + after)
+    }
+
+    private func legacyFixture(autoInstall: Bool) -> String {
+        let template = #"""
+        # >>> nvm-app auto-use >>>
+        autoload -U add-zsh-hook
+        load-nvmrc() {
+          local node_version="$(nvm version)"
+          local nvmrc_path="$(nvm_find_nvmrc)"
+
+          if [ -n "$nvmrc_path" ]; then
+            local nvmrc_node_version="$(nvm version "$(cat "${nvmrc_path}")")"
+
+            if [ "$nvmrc_node_version" = "N/A" ]; then
+        @MISSING@
+            elif [ "$nvmrc_node_version" != "$node_version" ]; then
+              nvm use
+            fi
+          elif [ "$node_version" != "$(nvm version default)" ]; then
+            echo "Reverting to nvm default version"
+            nvm use default
+          fi
+        }
+        add-zsh-hook chpwd load-nvmrc
+        load-nvmrc
+        # <<< nvm-app auto-use <<<
+        """# + "\n"
+        let missing = autoInstall
+            ? "      nvm install"
+            : #"      echo "nvm-app: pin $(cat "${nvmrc_path}") is not installed — run: nvm install""#
+        return template.replacingOccurrences(of: "@MISSING@", with: missing)
     }
 }

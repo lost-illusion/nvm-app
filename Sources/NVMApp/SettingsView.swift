@@ -23,20 +23,25 @@ struct SettingsView: View {
                     LabeledContent("~/.zshrc hook", value: hookStatusLine)
 
                     Toggle("Install a missing pinned version automatically on cd", isOn: $hookAutoInstall)
+                        .disabled(model.hookStatus == .legacy || model.hookStatus == .modified)
                         .onChange(of: hookAutoInstall) { _, value in
                             if model.hookStatus == .installed { model.reinstallHook(autoInstall: value) }
                         }
 
                     HStack {
-                        Button("Install") { model.installHook(autoInstall: hookAutoInstall) }
-                            .disabled(model.hookStatus == .installed
-                                      || model.hookStatus == .foreign
-                                      || !model.hasNvmInZshrc)
-                            .help(model.hasNvmInZshrc
-                                  ? "Adds the nvm auto-use block to ~/.zshrc"
-                                  : "~/.zshrc does not source nvm.sh — add that first")
+                        if model.hookStatus == .legacy {
+                            Button("Update Hook") { model.upgradeLegacyHook() }
+                                .help("Backs up ~/.zshrc and replaces only the recognized legacy block")
+                        } else {
+                            Button("Install") { model.installHook(autoInstall: hookAutoInstall) }
+                                .disabled(model.hookStatus != .absent || !model.hasNvmInZshrc)
+                                .help(model.hasNvmInZshrc
+                                      ? "Adds the nvm auto-use block to ~/.zshrc"
+                                      : "~/.zshrc does not source nvm.sh — add that first")
+                        }
                         Button("Remove") { model.removeHook() }
-                            .disabled(model.hookStatus != .installed && model.hookStatus != .corrupted)
+                            .disabled(model.hookStatus != .installed && model.hookStatus != .legacy
+                                      && model.hookStatus != .corrupted)
                     }
                     .disabled(model.hookBusy != .idle)
 
@@ -49,7 +54,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.orange)
                     }
-                    Text("zsh only. Open a new terminal window for changes to take effect.")
+                    Text("Requires nvm 0.42.0 or later. Open a new zsh window for changes to take effect.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
@@ -109,6 +114,8 @@ struct SettingsView: View {
         switch model.hookStatus {
         case .absent: "not installed"
         case .installed: "installed"
+        case .legacy: "legacy hook — update recommended"
+        case .modified: "edited or duplicate block — review manually"
         case .corrupted: "partial block — press Remove, then Install"
         case .foreign: "your own chpwd hook already exists"
         }
