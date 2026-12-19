@@ -48,6 +48,16 @@ public enum AutoUseHook {
         return zshrc + "\n" + block(autoInstall: autoInstall)
     }
 
+    /// The active auto-install policy, when an intact managed block can be identified.
+    public static func autoInstallPolicy(in zshrc: String) -> Bool? {
+        let state = status(in: zshrc)
+        guard state == .installed || state == .legacy else { return nil }
+        return modes.first { autoInstall in
+            let known = state == .legacy ? legacyBlock(autoInstall: autoInstall) : block(autoInstall: autoInstall)
+            return blockRange(known, in: zshrc) != nil
+        }
+    }
+
     /// Update only a unique, verbatim legacy block and retain its install policy.
     public static func upgradeLegacy(in zshrc: String) -> String? {
         guard status(in: zshrc) == .legacy else { return nil }

@@ -73,12 +73,16 @@ public final class NVMModel {
     public let layout: NVMLayout
     private let runner: NVMShellRunner
     private let distStore: DistIndexStore
+    public let zshrcURL: URL
 
     public init(layout: NVMLayout,
                 cacheDirectory: URL = FileManager.default
                     .urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
-                    .appendingPathComponent("nvm-app", isDirectory: true)) {
+                    .appendingPathComponent("nvm-app", isDirectory: true),
+                zshrcURL: URL = FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent(".zshrc")) {
         self.layout = layout
+        self.zshrcURL = zshrcURL
         self.runner = NVMShellRunner(layout: layout)
         self.distStore = DistIndexStore(directory: cacheDirectory)
         let defaults = UserDefaults.standard
@@ -322,22 +326,21 @@ public final class NVMModel {
     // MARK: - terminal auto-use hook (~/.zshrc chpwd)
 
     public private(set) var hookStatus: AutoUseHook.Status = .absent
+    public private(set) var hookAutoInstallPolicy: Bool?
     public private(set) var hookBusy: BusyAction = .idle
     /// Whether ~/.zshrc sources nvm.sh — the hook calls nvm functions, so
     /// without this it would error on every `cd`.
     public private(set) var hasNvmInZshrc = false
 
-    public var zshrcURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zshrc")
-    }
     private var zshrcBackupURL: URL {
-        FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".zshrc.bak-nvm-app")
+        zshrcURL.deletingLastPathComponent().appendingPathComponent(zshrcURL.lastPathComponent + ".bak-nvm-app")
     }
 
     public func refreshHookStatus() {
         let text = (try? String(contentsOf: zshrcURL, encoding: .utf8)) ?? ""
         hasNvmInZshrc = text.contains("nvm.sh")
         hookStatus = AutoUseHook.status(in: text)
+        hookAutoInstallPolicy = AutoUseHook.autoInstallPolicy(in: text)
     }
 
     public func installHook(autoInstall: Bool) {

@@ -5,7 +5,17 @@ import SwiftUI
 struct SettingsView: View {
     let model: NVMModel
     @AppStorage("appearance") private var appearance = "system"
-    @AppStorage("hookAutoInstall") private var hookAutoInstall = true
+    @AppStorage("hookAutoInstall") private var newHookAutoInstall = true
+
+    private var installedHookPolicy: Binding<Bool> {
+        Binding(
+            get: { model.hookAutoInstallPolicy ?? false },
+            set: { value in
+                guard model.hookStatus == .installed, value != model.hookAutoInstallPolicy else { return }
+                model.reinstallHook(autoInstall: value)
+            }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -22,18 +32,19 @@ struct SettingsView: View {
                 Section("Terminal auto-use") {
                     LabeledContent("~/.zshrc hook", value: hookStatusLine)
 
-                    Toggle("Install a missing pinned version automatically on cd", isOn: $hookAutoInstall)
-                        .disabled(model.hookStatus == .legacy || model.hookStatus == .modified)
-                        .onChange(of: hookAutoInstall) { _, value in
-                            if model.hookStatus == .installed { model.reinstallHook(autoInstall: value) }
-                        }
+                    if model.hookAutoInstallPolicy != nil {
+                        Toggle("Install a missing pinned version automatically on cd", isOn: installedHookPolicy)
+                            .disabled(model.hookStatus != .installed || model.hookBusy != .idle)
+                    } else if model.hookStatus == .absent {
+                        Toggle("Install a missing pinned version automatically on cd", isOn: $newHookAutoInstall)
+                    }
 
                     HStack {
                         if model.hookStatus == .legacy {
                             Button("Update Hook") { model.upgradeLegacyHook() }
                                 .help("Backs up ~/.zshrc and replaces only the recognized legacy block")
                         } else {
-                            Button("Install") { model.installHook(autoInstall: hookAutoInstall) }
+                            Button("Install") { model.installHook(autoInstall: newHookAutoInstall) }
                                 .disabled(model.hookStatus != .absent || !model.hasNvmInZshrc)
                                 .help(model.hasNvmInZshrc
                                       ? "Adds the nvm auto-use block to ~/.zshrc"
@@ -57,6 +68,7 @@ struct SettingsView: View {
                     Text("Requires nvm 0.42.0 or later. Open a new zsh window for changes to take effect.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                .onAppear { model.refreshHookStatus() }
 
                 Section("Terminal button") {
                     Text("The terminal icon on installed versions and pinned folders opens "

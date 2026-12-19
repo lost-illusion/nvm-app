@@ -122,6 +122,57 @@ import Testing
         #expect(output == before + AutoUseHook.block(autoInstall: false) + after)
     }
 
+    @Test(arguments: [true, false])
+    @MainActor
+    func modelReportsActualPolicyBeforeAndAfterMigration(autoInstall: Bool) throws {
+        let root = try createTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent(".zshrc")
+        let old = legacyFixture(autoInstall: autoInstall)
+        try old.write(to: config, atomically: true, encoding: .utf8)
+        let model = NVMModel(layout: NVMLayout(nvmDir: root), cacheDirectory: root, zshrcURL: config)
+
+        model.refreshHookStatus()
+        #expect(model.hookStatus == .legacy)
+        #expect(model.hookAutoInstallPolicy == autoInstall)
+        #expect(try String(contentsOf: config, encoding: .utf8) == old)
+        model.upgradeLegacyHook()
+        #expect(model.hookStatus == .installed)
+        #expect(model.hookAutoInstallPolicy == autoInstall)
+        #expect(try String(contentsOf: config, encoding: .utf8) == AutoUseHook.block(autoInstall: autoInstall))
+
+        model.reinstallHook(autoInstall: !autoInstall)
+        #expect(model.hookAutoInstallPolicy == !autoInstall)
+        #expect(try String(contentsOf: config, encoding: .utf8) == AutoUseHook.block(autoInstall: !autoInstall))
+    }
+
+    @Test
+    @MainActor
+    func policyStaysUnchangedWhenBackupFails() throws {
+        let root = try createTemporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let config = root.appendingPathComponent(".zshrc")
+        let original = AutoUseHook.block(autoInstall: false)
+        try original.write(to: config, atomically: true, encoding: .utf8)
+        // The backup path is already occupied but cannot be used as a backup.
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent(".zshrc.bak-nvm-app"),
+            withDestinationURL: root.appendingPathComponent("missing")
+        )
+        let model = NVMModel(layout: NVMLayout(nvmDir: root), cacheDirectory: root, zshrcURL: config)
+        model.refreshHookStatus()
+        model.reinstallHook(autoInstall: true)
+        #expect(model.hookAutoInstallPolicy == false)
+        #expect(try String(contentsOf: config, encoding: .utf8) == original)
+        if case .failed = model.hookBusy {} else { Issue.record("Expected a backup failure") }
+    }
+
+    private func createTemporaryDirectory() throws -> URL {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: false)
+        return root
+    }
+
     private func legacyFixture(autoInstall: Bool) -> String {
         let template = #"""
         # >>> nvm-app auto-use >>>
