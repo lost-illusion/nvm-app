@@ -11,6 +11,11 @@ public enum BusyAction: Sendable, Equatable {
     case idle
     case busy(String)
     case failed(String)
+
+    public var isRunning: Bool {
+        if case .busy = self { return true }
+        return false
+    }
 }
 
 /// The app-facing state. Reads come from disk (NVMLayout); every mutation runs a

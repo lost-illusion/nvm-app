@@ -148,7 +148,7 @@ import Testing
 
     @Test
     @MainActor
-    func policyStaysUnchangedWhenBackupFails() throws {
+    func policyStaysUnchangedWhenBackupFailsAndCanBeRetried() throws {
         let root = try createTemporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let config = root.appendingPathComponent(".zshrc")
@@ -165,6 +165,14 @@ import Testing
         #expect(model.hookAutoInstallPolicy == false)
         #expect(try String(contentsOf: config, encoding: .utf8) == original)
         if case .failed = model.hookBusy {} else { Issue.record("Expected a backup failure") }
+
+        #expect(!model.hookBusy.isRunning)
+        #expect(BusyAction.busy("Updating").isRunning)
+        try FileManager.default.removeItem(at: root.appendingPathComponent(".zshrc.bak-nvm-app"))
+        model.reinstallHook(autoInstall: true)
+        #expect(model.hookBusy == .idle)
+        #expect(model.hookAutoInstallPolicy == true)
+        #expect(try String(contentsOf: config, encoding: .utf8) == AutoUseHook.block(autoInstall: true))
     }
 
     private func createTemporaryDirectory() throws -> URL {

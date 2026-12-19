@@ -34,7 +34,7 @@ struct SettingsView: View {
 
                     if model.hookAutoInstallPolicy != nil {
                         Toggle("Install a missing pinned version automatically on cd", isOn: installedHookPolicy)
-                            .disabled(model.hookStatus != .installed || model.hookBusy != .idle)
+                            .disabled(model.hookStatus != .installed || model.hookBusy.isRunning)
                     } else if model.hookStatus == .absent {
                         Toggle("Install a missing pinned version automatically on cd", isOn: $newHookAutoInstall)
                     }
@@ -54,7 +54,7 @@ struct SettingsView: View {
                             .disabled(model.hookStatus != .installed && model.hookStatus != .legacy
                                       && model.hookStatus != .corrupted)
                     }
-                    .disabled(model.hookBusy != .idle)
+                    .disabled(model.hookBusy.isRunning)
 
                     if let message = hookMessageLine {
                         Text(message).font(.caption).foregroundStyle(.secondary)
